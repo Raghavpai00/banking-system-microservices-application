@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 import org.apache.kafka.common.Uuid;
+import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
@@ -29,6 +30,7 @@ private final TransactionRepository transactionRepository;
 private final AccountServiceClient accountServiceClient;
 
 private final KafkaTemplate<String, Object> kafkaTemplate;
+private final RedisTemplate<String, String> redisTemplate;
 //kafka topic variables
 
 private static final String TRANSACTION_INITIATED_TOPIC="transaction_initiated";
@@ -101,6 +103,45 @@ public List<TransactionResponse> getTransactionHistory(String accountNumber){
 			.map(this::mapToResponse)
 			.collect(Collectors.toList());
 }
+
+
+public TransactionResponse verifyOTP(String transactionId,String otp) {
+	log.info("OTP verification for the transaction:{}",transactionId);
+	
+	Transaction transaction=transactionRepository.findById(transactionId)
+			.orElseThrow(()->new RuntimeException(
+					"Transaction not found"+transactionId
+					));
+	
+	String otpKey="verification:otp" + transactionId;
+	String storedOtp=redisTemplate.opsForValue().get(otpKey);
+	
+	if(storedOtp ==null) {
+		//OTP expired
+		
+		log.warn("OTP Expired for transaction: {}",transactionId);
+		
+		compensateTransaction(transaction, "OTP expired - transaction cancelled and amount refunded");
+		return mapToResponse(transaction);
+	}
+	if(!storedOtp.equals(otp)) {
+		//BLOCK ACCOUNT AND REFUND
+		log.warn("wrong otp - blocking account and refunding:{}",transactionId);
+		redisTemplate.delete(otpKey);
+		blockAccountAndCompensate(transaction,
+				"Wrong OTP entered - transaction cancelled, "+
+				"account blocked for security");
+		
+		return mapToResponse(transaction);
+	}
+	
+	//OTP correct - complete transaction
+	log.info("otp verified - completing transaction: {}", transactionId);
+	redisTemplate.delete(otpKey);
+	completeTransaction(transaction);
+	return mapToResponse(transaction);
+}
+
 
 
 private TransactionResponse mapToResponse(Transaction transaction) {

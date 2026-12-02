@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Service;
@@ -31,6 +32,8 @@ public class TransactionEventConsumer {
  * Generate OTP ask user to verify
  * @param payload
  * */
+	
+	@KafkaListener(topics="verification.required")
 	public void consumeVerificationRequired(
 			@Payload Map<String,Object> payload) {
 	
