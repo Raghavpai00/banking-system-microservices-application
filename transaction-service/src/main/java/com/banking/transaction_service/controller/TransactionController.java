@@ -56,7 +56,7 @@ public class TransactionController {
 	@PostMapping("/{transactionId}/verify")//implementing  at last
 	public ResponseEntity<TransactionResponse>verifyOTP(@PathVariable String transactionId,@RequestParam String otp){
 	log.info("OTP verification request - transaction: {}",transactionId);
-	ResponseEntity.ok(transactionService.verifyOTP(transactionId,otp));
+	return ResponseEntity.ok(transactionService.verifyOTP(transactionId,otp));
 	}
 	
 	
