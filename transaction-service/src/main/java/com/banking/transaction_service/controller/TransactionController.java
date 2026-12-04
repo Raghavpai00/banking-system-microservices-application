@@ -27,7 +27,7 @@ import lombok.extern.slf4j.Slf4j;
 @RequestMapping("/api/v1/transaction")
 @Slf4j
 @RequiredArgsConstructor
-@AllArgsConstructor
+
 public class TransactionController {
 
 	private final TransactionService transactionService;

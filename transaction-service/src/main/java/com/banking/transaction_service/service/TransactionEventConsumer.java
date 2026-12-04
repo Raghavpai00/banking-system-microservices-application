@@ -24,6 +24,7 @@ public class TransactionEventConsumer {
 	
 	private final TransactionRepository transactionRepository;
 	private final RedisTemplate<String,String> redisTemplate;
+	private final TransactionService transactionService;
 	private static final long OTP_EXPIRY_MINUTES=5;
 	private final KafkaTemplate<String,Object> kafkaTemplate;
 	private static final String TRANSACTION_OTP_GENERATED_TOPIC="transaction.otp.generated";
@@ -91,6 +92,16 @@ public class TransactionEventConsumer {
 	@KafkaListener(topics="fraud.check.clean")
 	public void consumeFraudCheckCleanResult(
 			@Payload Map<String, Object> payload) {
+		
+		try {
+			String transactionId=(String) payload.get("transactionId");
+			transactionService.processCleanResult(transactionId);
+			
+			
+			
+		}catch(Exception e) {
+			log.error("error processing fraud check result: {}", e.getMessage());
+		}
 		
 	}
 	
