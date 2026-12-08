@@ -1,6 +1,8 @@
 package com.banking.paymentservice.service;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -69,12 +71,12 @@ public class PaymentService {
 			
 			Order razorPayOrder=razorpayClient.orders.create(orderRequest);
 	
-			log.info("Razorpay order created:{}",razorpayOrder.get("id").toString());
+			log.info("Razorpay order created:{}",razorPayOrder.get("id").toString());
 	
 			
 			//save payment record
 			Payment payment=new Payment();
-			payment.setRazorPayOrderId(razorpayOrder.get("id").toString());
+			payment.setRazorPayOrderId(razorPayOrder.get("id").toString());
 			payment.setAccountNumber(request.getAccountNumber());
 			payment.setAmount(request.getAmount());
 			payment.setCurrency("USD/INR");
@@ -85,7 +87,7 @@ public class PaymentService {
 			
 			return new PaymentOrderResponse(
 					savedPayment.getId(),
-					razorpayOrder.get("id").toString(),
+					razorPayOrder.get("id").toString(),
 					request.getAmount(),
 					"USD/INR",
 					"CREATED",
@@ -96,4 +98,44 @@ public class PaymentService {
 			}
 	}
 	
+	//for real projects webhook is not mandetory but recomended
+	//webhook contains  events (all the payment related events)
+	//events like payment failed,paymeent success,order failed,order success,payment cancelled
+	// 
+	//
+	
+	public void handleWebHook(Map<String, Object> payload) {
+		log.info("Received Razorpay webhook: {}",payload.get("event"));
+	
+	String event=(String) payload.get("event");
+	
+	if("payment.captured".equals(event)) {
+		handlePaymentSuccess(payload); //need to create method handlePaymentSuccess
+	}
+	else if("payment.failed".equals(event)) {
+		handlePaymentFailure(payload);
+	}
+	}
+	
+	private void handlePaymentSuccess(Map<String,Object>payload) {
+		try {
+			Map<String,Object> paymentData=extractPaymentData(payload);  //extractPaymentData-helper method
+			String orderId=paymentData.get("order_id").toString();
+			String paymentId=(String)paymentData.get("id");
+			
+			Payment payment=paymentRepository.findByRazorPayOrderId(orderId)
+						.orElseThrow(() -> new RuntimeException("payment not found for order: "+orderId));
+			
+			payment.setRazorPayPaymentId(paymentId);
+			payment.setStatus(PaymentStatus.COMPLETED);
+			paymentRepository.save(payment);
+		
+			
+			//publish payment completed event
+			Map<String, Object>event=new HashMap<>();
+			
+		}catch(Exception e) {
+			
+		}
+	}
 }
