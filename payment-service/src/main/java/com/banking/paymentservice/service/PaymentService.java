@@ -5,7 +5,9 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
+import org.json.JSONObject;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
 import com.banking.paymentservice.Repository.PaymentRepository;
@@ -13,8 +15,10 @@ import com.banking.paymentservice.dto.CreatePaymentRequest;
 import com.banking.paymentservice.dto.PaymentOrderResponse;
 import com.banking.paymentservice.entity.Payment;
 import com.banking.paymentservice.entity.PaymentStatus;
+import com.razorpay.RazorpayClient;
+import com.razorpay.RazorpayException;
 
-import jakarta.persistence.criteria.Order;
+import com.razorpay.Order;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -24,16 +28,18 @@ import lombok.extern.slf4j.Slf4j;
 public class PaymentService {
 
 	private final PaymentRepository paymentRepository;
+	private final KafkaTemplate<String,Object>kafkaTemplate;
 	
-	@Value("$(razorpay.key-id")
+	
+	@Value("${razorpay.key-id}")
 	private String keyId;
 	
-	@Value("$(razorpay.key-secret")
+	@Value("${razorpay.key-secret}")
 	private String keySecret;
 	
 	private static final String PAYMENT_COMPLETED_TOPIC="payment.completed";
 
-	private static final String PAYMENT_FAILED_TOPIC="payment.completed";
+	private static final String PAYMENT_FAILED_TOPIC="payment.failed";
 
 	/*
 	 * Create Razorpay payment order
@@ -51,14 +57,14 @@ public class PaymentService {
 	 * */
 	
 	public PaymentOrderResponse createPaymentOrder
-	(CreatePaymentRequest request) throws RazorpayException{
+										(CreatePaymentRequest request) throws RazorpayException{
 		
 		log.info("Creating payment order for account: {} amount: {}",
 					request.getAccountNumber(),request.getAmount());
 		
-			RazorpayClient razorpayClient=new RazorpayClient();
+			RazorpayClient razorpay=new RazorpayClient(keyId, keySecret);
 		
-			int convertAmount=request.getAmount()
+			int convertedAmount=request.getAmount()
 					.multiply(BigDecimal.valueOf(100))
 					.intValue();
 		
@@ -69,10 +75,9 @@ public class PaymentService {
 					.replace("_", "").substring(0,10)
 					);
 			
-			Order razorPayOrder=razorpayClient.orders.create(orderRequest);
-	
-			log.info("Razorpay order created:{}",razorPayOrder.get("id").toString());
-	
+			Order razorPayOrder = razorpay.orders.create(orderRequest);
+
+			log.info("Razorpay order created: {}", razorPayOrder.get("id").toString());
 			
 			//save payment record
 			Payment payment=new Payment();
@@ -93,9 +98,7 @@ public class PaymentService {
 					"CREATED",
 					keyId
 					); 
-			{
-				
-			}
+			
 	}
 	
 	//for real projects webhook is not mandetory but recomended
@@ -120,11 +123,12 @@ public class PaymentService {
 	private void handlePaymentSuccess(Map<String,Object>payload) {
 		try {
 			Map<String,Object> paymentData=extractPaymentData(payload);  //extractPaymentData-helper method
-			String orderId=paymentData.get("order_id").toString();
+			String orderId=(String)paymentData.get("order_id");
 			String paymentId=(String)paymentData.get("id");
 			
 			Payment payment=paymentRepository.findByRazorPayOrderId(orderId)
-						.orElseThrow(() -> new RuntimeException("payment not found for order: "+orderId));
+						.orElseThrow(() -> new RuntimeException(
+								"payment not found for order: "+orderId));
 			
 			payment.setRazorPayPaymentId(paymentId);
 			payment.setStatus(PaymentStatus.COMPLETED);
@@ -133,9 +137,66 @@ public class PaymentService {
 			
 			//publish payment completed event
 			Map<String, Object>event=new HashMap<>();
+			event.put("paymentId", payment.getId());
+			event.put("accountNumber", payment.getAccountNumber());
+			event.put("amount", payment.getAmount());
+			event.put("razorPayPaymentId", paymentId);
 			
-		}catch(Exception e) {
-			
+			kafkaTemplate.send(PAYMENT_COMPLETED_TOPIC,payment.getId(),event);
+			log.info("Payment completed: {}",payment.getId());
+			}
+		
+		
+		catch(Exception e) {
+			log.error("Error handling payment success: {}",e.getMessage());
 		}
 	}
+	
+	private void handlePaymentFailure(Map<String,Object> payload) {
+		
+		try {
+			Map<String,Object> paymentData=extractPaymentData(payload);
+			String orderId=(String)paymentData.get("order_id");
+
+			Payment payment=paymentRepository.findByRazorPayOrderId(orderId)
+					.orElseThrow(() -> new RuntimeException(
+							"payment not found for order: "+orderId
+							));
+
+		
+			payment.setStatus(PaymentStatus.FAILED);
+			payment.setFailureReason("Payment failed via Razorpay");
+			paymentRepository.save(payment);
+			
+			//publish payment failed event
+			Map<String, Object>event=new HashMap<>();
+			event.put("paymentId", payment.getId());
+			event.put("accountNumber", payment.getAccountNumber());
+			event.put("amount", payment.getAmount());
+			event.put("reason", "Payment failed via Razorpay");
+			
+			kafkaTemplate.send(PAYMENT_FAILED_TOPIC,payment.getId(),event);
+			log.warn("Payment failed: {}",payment.getId());
+			
+			
+		}
+		catch(Exception e) {
+			log.error("Error handling payment failure: {}",e.getMessage());
+	
+		}
+	}
+	
+	private Map<String,Object> extractPaymentData(Map<String,Object> payload){
+		Map<String,Object>entity=(Map<String,Object>)payload.get("payload");
+		
+		Map<String,Object> paymentWrapper=(Map<String,Object>)entity.get("payment");
+		
+		return (Map<String,Object>)paymentWrapper.get("entity");
+	
+		
+		
+		
+		
+	}
+	
 }
